@@ -16,12 +16,11 @@ permissions:
 
 jobs:
   build-macos-vulkan:
-    runs-on: macos-15-intel
+    runs-on: [self-hosted, macOS, X64, kas-ci]
 
     steps:
       - name: Install dependencies
         run: |
-          brew update
           brew install libomp vulkan-headers glslang molten-vk shaderc vulkan-tools
 
       # - name: Download and extract specified MoltenVK
@@ -62,12 +61,43 @@ jobs:
           repository: ggml-org/llama.cpp
           ref: ${{ env.LLAMACPP_TAG }}
 
+      # BoringSSL is normally cloned from boringssl.googlesource.com, which is not
+      # reachable from this runner: the configure step just stalls until the job
+      # times out. Keep a shallow clone on the runner and pin it to the version
+      # upstream declares.
+      # Note: FETCHCONTENT_SOURCE_DIR_* makes CMake ignore GIT_TAG, so without this
+      # check a stale local tree would be used silently.
+      - name: Ensure BoringSSL source matches upstream
+        run: |
+          set -euo pipefail
+          BSSL=/Users/kasperfan/boringssl
+          EXPECTED=$(sed -n 's/.*set(BORINGSSL_VERSION "\([^"]*\)".*/\1/p' vendor/cpp-httplib/CMakeLists.txt | head -1)
+          [ -n "$EXPECTED" ] || { echo "::error::BORINGSSL_VERSION not found in vendor/cpp-httplib/CMakeLists.txt"; exit 1; }
+          echo "upstream expects BoringSSL $EXPECTED"
+
+          if [ -d "$BSSL/.git" ] && git -C "$BSSL" rev-parse -q --verify "refs/tags/$EXPECTED" >/dev/null; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "local clone already has $EXPECTED"
+          elif [ -d "$BSSL/.git" ] && git -C "$BSSL" fetch -q --depth 1 origin tag "$EXPECTED"; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "fetched $EXPECTED from origin"
+          else
+            rm -rf "$BSSL"
+            git clone -q --depth 1 --branch "$EXPECTED" https://github.com/google/boringssl.git "$BSSL"
+            echo "re-cloned $EXPECTED"
+          fi
+
+          ACTUAL=$(git -C "$BSSL" describe --tags --exact-match 2>/dev/null || echo "<none>")
+          [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::mismatch: have $ACTUAL, want $EXPECTED"; exit 1; }
+          echo "BoringSSL source OK: $ACTUAL"
+
       - name: Configure CMake (Vulkan support)
         run: |
           cmake -B build \
             -DGGML_METAL=OFF \
             -DGGML_VULKAN=ON \
             -DLLAMA_BUILD_BORINGSSL=ON \
+            -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
             -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
             -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
             -DCMAKE_INSTALL_RPATH="@loader_path" \
