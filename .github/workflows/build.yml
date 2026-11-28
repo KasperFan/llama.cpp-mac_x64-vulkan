@@ -16,12 +16,11 @@ permissions:
 
 jobs:
   build-macos-vulkan:
-    runs-on: macos-15-intel
+    runs-on: [self-hosted, macOS, X64, kas-ci]
 
     steps:
       - name: Install dependencies
         run: |
-          brew update
           brew install libomp vulkan-headers glslang molten-vk shaderc vulkan-tools
 
       # - name: Download and extract specified MoltenVK
