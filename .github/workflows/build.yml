@@ -61,12 +61,40 @@ jobs:
           repository: ggml-org/llama.cpp
           ref: ${{ env.LLAMACPP_TAG }}
 
+      # BoringSSL 默认从 boringssl.googlesource.com 克隆，该域名在墙内不可达，
+      # 会一直卡到 job 超时。runner 上维护一份浅克隆，这里按上游声明的版本钉住它。
+      # 注意：FETCHCONTENT_SOURCE_DIR_* 会让 CMake 忽略 GIT_TAG，不校验就会静默用旧版。
+      - name: Ensure BoringSSL source matches upstream
+        run: |
+          set -euo pipefail
+          BSSL=/Users/kasperfan/boringssl
+          EXPECTED=$(sed -n 's/.*set(BORINGSSL_VERSION "\([^"]*\)".*/\1/p' vendor/cpp-httplib/CMakeLists.txt | head -1)
+          [ -n "$EXPECTED" ] || { echo "::error::BORINGSSL_VERSION not found in vendor/cpp-httplib/CMakeLists.txt"; exit 1; }
+          echo "upstream expects BoringSSL $EXPECTED"
+
+          if [ -d "$BSSL/.git" ] && git -C "$BSSL" rev-parse -q --verify "refs/tags/$EXPECTED" >/dev/null; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "local clone already has $EXPECTED"
+          elif [ -d "$BSSL/.git" ] && git -C "$BSSL" fetch -q --depth 1 origin tag "$EXPECTED"; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "fetched $EXPECTED from origin"
+          else
+            rm -rf "$BSSL"
+            git clone -q --depth 1 --branch "$EXPECTED" https://github.com/google/boringssl.git "$BSSL"
+            echo "re-cloned $EXPECTED"
+          fi
+
+          ACTUAL=$(git -C "$BSSL" describe --tags --exact-match 2>/dev/null || echo "<none>")
+          [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::mismatch: have $ACTUAL, want $EXPECTED"; exit 1; }
+          echo "BoringSSL source OK: $ACTUAL"
+
       - name: Configure CMake (Vulkan support)
         run: |
           cmake -B build \
             -DGGML_METAL=OFF \
             -DGGML_VULKAN=ON \
             -DLLAMA_BUILD_BORINGSSL=ON \
+            -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
             -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
             -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
             -DCMAKE_INSTALL_RPATH="@loader_path" \
