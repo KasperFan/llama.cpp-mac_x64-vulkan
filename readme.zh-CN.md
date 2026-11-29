@@ -2,7 +2,9 @@
 
 # 非官方 llama.cpp macOS x64 Vulkan 构建
 
-Fork 自 [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac_x64-vulkan)。
+基于 [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac_x64-vulkan)
+的 CI workflow 修改而来，构建改为在自建 runner 上执行。所构建的 llama.cpp 本体为
+[MIT 许可](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE)。
 
 构建产物发布在 [Releases](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/releases)。
 
@@ -45,3 +47,9 @@ workflow 假定 runner 上已安装以下内容：
   `FETCHCONTENT_SOURCE_DIR_BORINGSSL` 指向该副本，并把它钉在
   `vendor/cpp-httplib/CMakeLists.txt` 中声明的 `BORINGSSL_VERSION` 上，
   仅当上游版本变化时才拉取新 tag。
+
+## 在 Intel macOS 上构建
+
+Homebrew 7.0.0（2026 年 9 月）起不再支持 Intel，普通 `brew install` 已经找不到预编译包。
+配置方法见 [wiki 页面](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel)，
+其中把 Homebrew 版本和 formula 快照固定回可用状态。

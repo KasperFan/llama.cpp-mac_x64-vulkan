@@ -2,7 +2,10 @@ English | [简体中文](readme.zh-CN.md)
 
 # Unofficial llama.cpp Build with Vulkan for macOS x64
 
-Forked from [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac_x64-vulkan).
+Based on [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac_x64-vulkan)
+for the original CI workflow, with builds moved to a self-hosted runner. The
+llama.cpp sources it builds are
+[MIT licensed](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE).
 
 Prebuilt binaries are published to
 [Releases](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/releases).
@@ -49,3 +52,10 @@ The workflow assumes the following are already installed on the runner:
   points `FETCHCONTENT_SOURCE_DIR_BORINGSSL` at it and pins the clone to the
   `BORINGSSL_VERSION` declared in `vendor/cpp-httplib/CMakeLists.txt`, fetching the
   tag only when upstream has moved on.
+
+## Building on Intel macOS
+
+Homebrew dropped Intel support in 7.0.0 (September 2026), so a plain `brew install`
+no longer finds prebuilt binaries on an Intel Mac. See
+[the wiki page](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel) for a setup that
+pins Homebrew and the formula snapshot back to a working state.
