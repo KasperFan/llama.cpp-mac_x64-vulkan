@@ -1,3 +1,5 @@
+English | [简体中文](readme.zh-CN.md)
+
 # Unofficial llama.cpp Build with Vulkan for macOS x64
 
 Forked from [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac_x64-vulkan).
