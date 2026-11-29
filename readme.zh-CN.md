@@ -12,15 +12,23 @@ Fork 自 [1zilc/llama.cpp-mac_x64-vulkan](https://github.com/1zilc/llama.cpp-mac
   `macos-15-intel` 镜像（该镜像将于 2027 年 8 月退役，
   见 https://github.com/actions/runner-images/issues/13045）
 
+每个 tag 下有两种产物：
+
+- `llama-<tag>-bin-macos-x64-vulkan.zip` —— 每日自动构建，使用 `GGML_NATIVE=ON`，
+  针对构建机的 CPU 调优（见下方「CPU 兼容性」）
+
+- `llama-<tag>-bin-macos-x64-vulkan-multiarch.zip` —— 通过
+  **Build multiarch (all CPU variants)** workflow 手动构建；包含所有 x86 微架构的
+  CPU 后端，运行时自动选择最优的一个，因此可在任何 Intel Mac 上运行
+
 ## CPU 兼容性
 
-构建沿用 llama.cpp 的默认设置 `GGML_NATIVE=ON`，因此每个产物都是针对**构建机上那颗 CPU**
+构建沿用 llama.cpp 的默认设置 `GGML_NATIVE=ON`，因此每日产物是针对**构建机上那颗 CPU**
 调优的，而不是针对某个固定型号。目前构建机是 Mac Pro 2019（Xeon W-3223，支持 AVX-512），
-所以当前产物需要 AVX-512，在更老的 Intel Mac 上会因非法指令崩溃。
+所以每日产物需要 AVX-512，在更老的 Intel Mac 上会因非法指令崩溃。
 
-若要让产物兼容更多 Intel 机型，可在 workflow 的 cmake 参数中加入
-`-DGGML_NATIVE=OFF`（通用基线）或 `-DGGML_CPU_ALL_VARIANTS=ON`
-（编译多套 CPU 变体，运行时自动选择；构建时间明显更长）。
+如果需要一份到处都能跑的构建，请改用 multiarch 产物。在构建机上实测：两者在 GPU 推理下
+速度相同，而 multiarch 在纯 CPU 推理下比基线构建快约 **2.6 倍**。
 
 ## 自建 runner 要求
 

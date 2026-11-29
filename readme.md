@@ -13,16 +13,25 @@ Prebuilt binaries are published to
   `macos-15-intel` image, which will be retired in August 2027
   (https://github.com/actions/runner-images/issues/13045)
 
+Two artifacts per tag:
+
+- `llama-<tag>-bin-macos-x64-vulkan.zip` — built daily with `GGML_NATIVE=ON`, tuned for
+  the build machine's CPU (see [CPU compatibility](#cpu-compatibility))
+
+- `llama-<tag>-bin-macos-x64-vulkan-multiarch.zip` — built on demand by the
+  **Build multiarch (all CPU variants)** workflow; ships the CPU backend for every x86
+  microarchitecture and picks the best one at runtime, so it runs on any Intel Mac
+
 ## CPU compatibility
 
-Builds inherit llama.cpp's default `GGML_NATIVE=ON`, so each artifact is tuned for
-the CPU of the machine that produced it — not for one fixed model. Today that
-machine is a Mac Pro 2019 (Xeon W-3223, AVX-512), so current artifacts require
-AVX-512 and will crash with an illegal instruction on older Intel Macs.
+Builds inherit llama.cpp's default `GGML_NATIVE=ON`, so the daily artifact is tuned for
+the CPU of the machine that produced it — not for one fixed model. Today that machine is
+a Mac Pro 2019 (Xeon W-3223, AVX-512), so the daily artifact requires AVX-512 and will
+crash with an illegal instruction on older Intel Macs.
 
-To target a wider range of Intel Macs, add `-DGGML_NATIVE=OFF` (portable baseline)
-or `-DGGML_CPU_ALL_VARIANTS=ON` (several CPU variants compiled in, picked at
-runtime; noticeably slower to build) to the workflow's cmake arguments.
+If you need a build that runs everywhere, use the multiarch artifact instead. On the
+build machine the two were measured at the same speed for GPU-offloaded inference, while
+multiarch was ~2.6x faster than a plain baseline build for CPU-only inference.
 
 ## Self-hosted runner requirements
 
