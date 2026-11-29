@@ -7,6 +7,7 @@
 [MIT 许可](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE)。
 
 构建产物发布在 [Releases](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/releases)。
+更长的指南放在 [wiki](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Home-zh)。
 
 - 每日基于 llama.cpp 最新 tag 构建，为 macOS x64 启用 Vulkan 后端
 
@@ -51,5 +52,5 @@ workflow 假定 runner 上已安装以下内容：
 ## 在 Intel macOS 上构建
 
 Homebrew 7.0.0（2026 年 9 月）起不再支持 Intel，普通 `brew install` 已经找不到预编译包。
-配置方法见 [wiki 页面](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel)，
+配置方法见 [Homebrew on Intel](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel)，
 其中把 Homebrew 版本和 formula 快照固定回可用状态。

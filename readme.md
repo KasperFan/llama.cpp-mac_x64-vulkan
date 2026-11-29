@@ -9,6 +9,7 @@ llama.cpp sources it builds are
 
 Prebuilt binaries are published to
 [Releases](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/releases).
+Longer guides live in the [wiki](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki).
 
 - Daily builds based on the latest llama.cpp tag to enable vulkan for macOS x64
 
@@ -57,5 +58,5 @@ The workflow assumes the following are already installed on the runner:
 
 Homebrew dropped Intel support in 7.0.0 (September 2026), so a plain `brew install`
 no longer finds prebuilt binaries on an Intel Mac. See
-[the wiki page](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel) for a setup that
+[Homebrew on Intel](https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki/Homebrew-on-Intel-en) for a setup that
 pins Homebrew and the formula snapshot back to a working state.
