@@ -1,0 +1,155 @@
+name: Build multiarch (all CPU variants)
+
+# 手动触发专用：编译 CPU 后端的全部 x86 变体，运行时自动选择最优的一个。
+# 产物兼容所有 Intel Mac（从最老的 x64 基线到 Sapphire Rapids / Zen 4）。
+#
+# 与 build.yml 的区别：
+#   build.yml   每日自动构建，GGML_NATIVE=ON，只为构建机 CPU 调优
+#   本文件      手动触发，GGML_CPU_ALL_VARIANTS=ON，一个包通吃
+#
+# 注意：两个 workflow 的「Get latest tag / BoringSSL guard / 打包」逻辑是一致的，
+# 改动时要同步维护（这是为了隔离风险、不让多变体影响每日构建而刻意分开的）。
+
+on:
+  workflow_dispatch:
+
+env:
+  # Used only if fetching the latest llama.cpp release tag fails
+  LLAMACPP_TAG: b12005
+  MOLTEN_VK_TAG: v1.4.2
+  MOLTEN_VK_INFO: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-vulkan-multiarch:
+    runs-on: [self-hosted, macOS, X64, kas-ci]
+
+    steps:
+      - name: Install dependencies
+        run: |
+          brew install libomp vulkan-headers glslang molten-vk shaderc vulkan-tools
+
+      - name: Verify Vulkan installation
+        run: |
+          vulkaninfo --summary || true
+          echo "MOLTEN_VK_INFO<<EOF" >> $GITHUB_ENV
+          brew list --versions molten-vk >> $GITHUB_ENV
+          echo "EOF" >> $GITHUB_ENV
+
+      - name: Get latest llama.cpp tag
+        run: |
+          LATEST_TAG=$(gh release -R "ggml-org/llama.cpp" list --limit 1 --json tagName -q ".[0].tagName" || true)
+
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+            echo "Failed to fetch latest tag, using $LLAMACPP_TAG"
+            LATEST_TAG="$LLAMACPP_TAG"
+          fi
+
+          echo "Tag: $LATEST_TAG"
+          echo "LLAMACPP_TAG=$LATEST_TAG" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Checkout llama.cpp source
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ env.LLAMACPP_TAG }}
+
+      # BoringSSL 用 runner 上的本地副本（避免每次构建重新克隆），
+      # 并按上游声明的版本钉住它 —— FETCHCONTENT_SOURCE_DIR_* 会让 CMake 忽略 GIT_TAG。
+      - name: Ensure BoringSSL source matches upstream
+        run: |
+          set -euo pipefail
+          BSSL=/Users/kasperfan/boringssl
+          EXPECTED=$(sed -n 's/.*set(BORINGSSL_VERSION "\([^"]*\)".*/\1/p' vendor/cpp-httplib/CMakeLists.txt | head -1)
+          [ -n "$EXPECTED" ] || { echo "::error::BORINGSSL_VERSION not found in vendor/cpp-httplib/CMakeLists.txt"; exit 1; }
+          echo "upstream expects BoringSSL $EXPECTED"
+
+          if [ -d "$BSSL/.git" ] && git -C "$BSSL" rev-parse -q --verify "refs/tags/$EXPECTED" >/dev/null; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "local clone already has $EXPECTED"
+          elif [ -d "$BSSL/.git" ] && git -C "$BSSL" fetch -q --depth 1 origin tag "$EXPECTED"; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "fetched $EXPECTED from origin"
+          else
+            rm -rf "$BSSL"
+            git clone -q --depth 1 --branch "$EXPECTED" https://github.com/google/boringssl.git "$BSSL"
+            echo "re-cloned $EXPECTED"
+          fi
+
+          ACTUAL=$(git -C "$BSSL" describe --tags --exact-match 2>/dev/null || echo "<none>")
+          [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::mismatch: have $ACTUAL, want $EXPECTED"; exit 1; }
+          echo "BoringSSL source OK: $ACTUAL"
+
+      - name: Configure CMake (Vulkan + all CPU variants)
+        run: |
+          cmake -B build \
+            -DGGML_METAL=OFF \
+            -DGGML_VULKAN=ON \
+            -DLLAMA_BUILD_BORINGSSL=ON \
+            -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
+            -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
+            -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
+            -DCMAKE_INSTALL_RPATH="@loader_path" \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DGGML_RPC=ON \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
+            -DBUILD_SHARED_LIBS=ON \
+            -DGGML_BACKEND_DL=ON \
+            -DGGML_CPU_ALL_VARIANTS=ON
+
+      - name: Build
+        run: |
+          cmake --build build --config Release -j$(sysctl -n hw.logicalcpu)
+
+      - name: Show build information
+        run: |
+          ls -lh build/bin/ | head -20
+          echo "CPU backend variants: $(ls build/bin/libggml-cpu-*.so 2>/dev/null | wc -l)"
+
+      - name: Package build artifacts
+        run: |
+          # Copy required library files
+          MOLTEN_VK_LIB="$(brew --prefix molten-vk)/lib/libMoltenVK.dylib"
+          cp "$MOLTEN_VK_LIB" build/bin/
+
+          # The Homebrew dylib records an absolute install name. Rewrite it so
+          # the bundled copy is resolved relative to the loading backend.
+          for f in build/bin/*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              */libMoltenVK.dylib) continue ;;
+            esac
+            for dep in $(otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}'); do
+              case "$dep" in
+                */libMoltenVK.dylib)
+                  install_name_tool -change "$dep" @loader_path/libMoltenVK.dylib "$f"
+                  ;;
+              esac
+            done
+          done
+
+          # -y keeps the dylib symlinks instead of adding three full copies of each library
+          zip -r -y llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-vulkan-multiarch.zip ./build/bin/*
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-bin-macos-x64-vulkan-multiarch
+          path: llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-vulkan-multiarch.zip
+          retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ env.LLAMACPP_TAG }}
+          name: ${{ env.LLAMACPP_TAG }}
+          body: https://github.com/ggml-org/llama.cpp/releases/tag/${{ env.LLAMACPP_TAG }} ${{ env.MOLTEN_VK_INFO }}
+          files: llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-vulkan-multiarch.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
