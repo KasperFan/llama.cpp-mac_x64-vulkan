@@ -1,9 +1,16 @@
 name: Build llama.cpp with Vulkan on macOS x64
 
 on:
+  # workflow_dispatch only. The 00:00 nightly build is dispatched from the build
+  # machine through the API instead of `schedule`: GitHub's cron is best-effort,
+  # and the 2026-11-29 run was created 6h26m after its configured time.
   workflow_dispatch: # Allow manual trigger
-  schedule:
-    - cron: "0 16 * * *" # UTC 16:00 daily, which is 00:00 Beijing time
+
+  # Kept for reference. Uncomment to let GitHub schedule the build instead, which
+  # only makes sense without a dedicated build machine: the run is created even when
+  # no runner is online, so it just queues until one shows up (and may be late).
+  # schedule:
+  #   - cron: "0 16 * * *" # UTC 16:00 = 00:00 Beijing time
 
 env:
   # Used only if fetching the latest llama.cpp release tag fails
