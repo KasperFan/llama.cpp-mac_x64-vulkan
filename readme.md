@@ -17,14 +17,38 @@ Longer guides live in the [wiki](https://github.com/KasperFan/llama.cpp-mac_x64-
   `macos-15-intel` image, which will be retired in August 2027
   (https://github.com/actions/runner-images/issues/13045)
 
-Two artifacts per tag:
+Three artifacts per tag:
 
 - `llama-<tag>-bin-macos-x64-vulkan.zip` — built daily with `GGML_NATIVE=ON`, tuned for
   the build machine's CPU (see [CPU compatibility](#cpu-compatibility))
 
 - `llama-<tag>-bin-macos-x64-vulkan-multiarch.zip` — built on demand by the
-  **Build multiarch (all CPU variants)** workflow; ships the CPU backend for every x86
+  **Build llama.cpp with Vulkan on macOS x64 (multiarch)** workflow; ships the CPU backend for every x86
   microarchitecture and picks the best one at runtime, so it runs on any Intel Mac
+
+- `llama-<tag>-bin-macos-x64-metal-vulkan.zip` — built on demand by the
+  **Build llama.cpp with Metal + Vulkan on macOS x64** workflow; one binary that contains both
+  backends (see [Metal vs Vulkan](#metal-vs-vulkan-in-one-binary))
+
+## Metal vs Vulkan in one binary
+
+The `metal-vulkan` artifact contains both backends in a single binary. Pick one per run:
+
+| Backend | Flag | Notes |
+|---|---|---|
+| Vulkan | `--device Vulkan0` | Recommended on Intel Macs; fastest prompt processing |
+| Metal | `--device MTL0 --load-mode none` | `--load-mode none` is required: the default `mmap` is ~12x slower on AMD dGPUs |
+
+```bash
+./llama-cli --list-devices                                  # MTL0, Vulkan0, Vulkan1, BLAS
+./llama-cli -m model.gguf --device Vulkan0 -p "..." -n 64
+./llama-cli -m model.gguf --device MTL0 --load-mode none -p "..." -n 64
+```
+
+Without `--device`, llama.cpp picks the first device, which is Metal. Measured on the
+build machine (Mac Pro 2019, Radeon VII, 16 GB) with DeepSeek-R1-7B Q4_K_M, prompt 128 /
+generation 16: Vulkan 332 / 44 t/s, Metal 58 / 41 t/s with `--load-mode none`, and Metal
+4.8 / 3.5 t/s with the default `mmap`.
 
 ## CPU compatibility
 
@@ -45,7 +69,8 @@ The workflow assumes the following are already installed on the runner:
 
 - Homebrew packages:
   `cmake libomp vulkan-headers glslang molten-vk shaderc vulkan-tools`, plus `gh`
-  (used to resolve the latest llama.cpp tag)
+  (used to resolve the latest llama.cpp tag); `libomp` is keg-only, so builds must pass
+  `-DOpenMP_ROOT="$(brew --prefix libomp)"`
 
 - A BoringSSL clone at `~/boringssl`
 

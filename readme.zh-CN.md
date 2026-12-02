@@ -15,14 +15,37 @@
   `macos-15-intel` 镜像（该镜像将于 2027 年 8 月退役，
   见 https://github.com/actions/runner-images/issues/13045）
 
-每个 tag 下有两种产物：
+每个 tag 下有三种产物：
 
 - `llama-<tag>-bin-macos-x64-vulkan.zip` —— 每日自动构建，使用 `GGML_NATIVE=ON`，
   针对构建机的 CPU 调优（见下方「CPU 兼容性」）
 
 - `llama-<tag>-bin-macos-x64-vulkan-multiarch.zip` —— 通过
-  **Build multiarch (all CPU variants)** workflow 手动构建；包含所有 x86 微架构的
+  **Build llama.cpp with Vulkan on macOS x64 (multiarch)** workflow 手动构建；包含所有 x86 微架构的
   CPU 后端，运行时自动选择最优的一个，因此可在任何 Intel Mac 上运行
+
+- `llama-<tag>-bin-macos-x64-metal-vulkan.zip` —— 通过
+  **Build llama.cpp with Metal + Vulkan on macOS x64** workflow 手动构建；同一个二进制里同时包含
+  Metal 与 Vulkan 两个后端（见下方「Metal 与 Vulkan 同包」）
+
+## Metal 与 Vulkan 同包
+
+`metal-vulkan` 产物在同一个二进制里包含两个后端，每次运行选一个：
+
+| 后端 | 参数 | 说明 |
+|---|---|---|
+| Vulkan | `--device Vulkan0` | Intel Mac 上推荐；prompt 处理最快 |
+| Metal | `--device MTL0 --load-mode none` | 必须加 `--load-mode none`：默认的 `mmap` 在 AMD 独显上慢约 12 倍 |
+
+```bash
+./llama-cli --list-devices                                  # MTL0, Vulkan0, Vulkan1, BLAS
+./llama-cli -m model.gguf --device Vulkan0 -p "..." -n 64
+./llama-cli -m model.gguf --device MTL0 --load-mode none -p "..." -n 64
+```
+
+不加 `--device` 时 llama.cpp 会选第一个设备，也就是 Metal。构建机（Mac Pro 2019、
+Radeon VII、16 GB）上以 DeepSeek-R1-7B Q4_K_M、prompt 128 / 生成 16 实测：Vulkan
+332 / 44 t/s，Metal 加 `--load-mode none` 为 58 / 41 t/s，默认 `mmap` 时只有 4.8 / 3.5 t/s。
 
 ## CPU 兼容性
 
@@ -40,7 +63,8 @@ workflow 假定 runner 上已安装以下内容：
 - Intel 平台的 macOS 15，以及 Xcode Command Line Tools
 
 - Homebrew 包：`cmake libomp vulkan-headers glslang molten-vk shaderc vulkan-tools`，
-  以及 `gh`（用于查询 llama.cpp 最新 tag）
+  以及 `gh`（用于查询 llama.cpp 最新 tag）；`libomp` 是 keg-only，构建时需加
+  `-DOpenMP_ROOT="$(brew --prefix libomp)"`
 
 - `~/boringssl` 下的 BoringSSL 副本
 
