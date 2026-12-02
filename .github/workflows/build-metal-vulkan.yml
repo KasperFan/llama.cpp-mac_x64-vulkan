@@ -1,0 +1,173 @@
+name: Build llama.cpp with Metal + Vulkan on macOS x64
+
+# Manually triggered. Produces a single binary that contains both the Metal and the
+# Vulkan (MoltenVK) backend, so the two can be compared on exactly the same build:
+#
+#   ./llama-cli --list-devices                              # MTL0, Vulkan0, Vulkan1, BLAS
+#   ./llama-cli -m model.gguf --device Vulkan0 -p "..." -n 64
+#   ./llama-cli -m model.gguf --device MTL0 --load-mode none -p "..." -n 64
+#
+# Notes:
+#   - Without --device, llama.cpp picks the first device, which is Metal here.
+#   - Metal on AMD dGPUs must use --load-mode none: with the default mmap the weights
+#     stay in shared memory and are read over PCIe, which is ~12x slower (measured on
+#     a Mac Pro 2019 / Radeon VII).
+#   - OpenMP is enabled explicitly: AppleClang does not ship it, Homebrew libomp does.
+#
+# Differences from build-vulkan.yml / build-vulkan-multiarch.yml:
+#   build-vulkan.yml            daily build, Vulkan only, GGML_NATIVE=ON
+#   build-vulkan-multiarch.yml  manual build, Vulkan only, GGML_CPU_ALL_VARIANTS=ON
+#   this file                   manual build, Metal + Vulkan in one binary
+#
+# Note: the "Get latest tag / BoringSSL guard / packaging / release" steps are
+# duplicated on purpose, so a broken dual-backend build cannot affect the daily one.
+# Keep the shared parts in sync when changing them.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  # Used only if fetching the latest llama.cpp release tag fails
+  LLAMACPP_TAG: b12005
+  # Filled in from `brew list --versions molten-vk` at build time
+  MOLTEN_VK_INFO: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-metal-vulkan:
+    runs-on: [self-hosted, macOS, X64, kas-ci]
+
+    steps:
+      - name: Install dependencies
+        run: |
+          brew install libomp vulkan-headers glslang molten-vk shaderc vulkan-tools
+
+      - name: Verify Vulkan installation
+        run: |
+          vulkaninfo --summary || true
+          echo "MOLTEN_VK_INFO<<EOF" >> $GITHUB_ENV
+          brew list --versions molten-vk >> $GITHUB_ENV
+          echo "EOF" >> $GITHUB_ENV
+
+      - name: Get latest llama.cpp tag
+        run: |
+          LATEST_TAG=$(gh release -R "ggml-org/llama.cpp" list --limit 1 --json tagName -q ".[0].tagName" || true)
+
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+            echo "Failed to fetch latest tag, using $LLAMACPP_TAG"
+            LATEST_TAG="$LLAMACPP_TAG"
+          fi
+
+          echo "Tag: $LATEST_TAG"
+          echo "LLAMACPP_TAG=$LATEST_TAG" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Checkout llama.cpp source
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ env.LLAMACPP_TAG }}
+
+      # BoringSSL is normally cloned from boringssl.googlesource.com, which is not
+      # reachable from this runner: the configure step just stalls until the job
+      # times out. Keep a shallow clone on the runner and pin it to the version
+      # upstream declares.
+      - name: Ensure BoringSSL source matches upstream
+        run: |
+          set -euo pipefail
+          BSSL=/Users/kasperfan/boringssl
+          EXPECTED=$(sed -n 's/.*set(BORINGSSL_VERSION "\([^"]*\)".*/\1/p' vendor/cpp-httplib/CMakeLists.txt | head -1)
+          [ -n "$EXPECTED" ] || { echo "::error::BORINGSSL_VERSION not found in vendor/cpp-httplib/CMakeLists.txt"; exit 1; }
+          echo "upstream expects BoringSSL $EXPECTED"
+
+          if [ -d "$BSSL/.git" ] && git -C "$BSSL" rev-parse -q --verify "refs/tags/$EXPECTED" >/dev/null; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "local clone already has $EXPECTED"
+          elif [ -d "$BSSL/.git" ] && git -C "$BSSL" fetch -q --depth 1 origin tag "$EXPECTED"; then
+            git -C "$BSSL" checkout -q --detach "refs/tags/$EXPECTED"
+            echo "fetched $EXPECTED from origin"
+          else
+            rm -rf "$BSSL"
+            git clone -q --depth 1 --branch "$EXPECTED" https://github.com/google/boringssl.git "$BSSL"
+            echo "re-cloned $EXPECTED"
+          fi
+
+          ACTUAL=$(git -C "$BSSL" describe --tags --exact-match 2>/dev/null || echo "<none>")
+          [ "$ACTUAL" = "$EXPECTED" ] || { echo "::error::mismatch: have $ACTUAL, want $EXPECTED"; exit 1; }
+          echo "BoringSSL source OK: $ACTUAL"
+
+      - name: Configure CMake (Metal + Vulkan)
+        run: |
+          cmake -B build \
+            -DGGML_METAL=ON \
+            -DGGML_VULKAN=ON \
+            -DLLAMA_BUILD_BORINGSSL=ON \
+            -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
+            -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
+            -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
+            -DCMAKE_INSTALL_RPATH="@loader_path" \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+            -DGGML_RPC=ON \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3
+
+      - name: Build
+        run: |
+          cmake --build build --config Release -j$(sysctl -n hw.logicalcpu)
+
+      - name: Verify both backends are present
+        run: |
+          ./build/bin/llama-cli --list-devices 2>&1 | tee "$RUNNER_TEMP/devices.txt"
+          grep -q "MTL0"    "$RUNNER_TEMP/devices.txt" || { echo "::error::Metal device missing from --list-devices"; exit 1; }
+          grep -q "Vulkan0" "$RUNNER_TEMP/devices.txt" || { echo "::error::Vulkan device missing from --list-devices"; exit 1; }
+
+      - name: Show build information
+        run: |
+          ls -lh build/bin/ | head -20
+
+      - name: Package build artifacts
+        run: |
+          # Copy required library files
+          MOLTEN_VK_LIB="$(brew --prefix molten-vk)/lib/libMoltenVK.dylib"
+          cp "$MOLTEN_VK_LIB" build/bin/
+
+          # The Homebrew dylib records an absolute install name. Rewrite it so
+          # the bundled copy is resolved relative to the loading backend.
+          for f in build/bin/*; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              */libMoltenVK.dylib) continue ;;
+            esac
+            for dep in $(otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}'); do
+              case "$dep" in
+                */libMoltenVK.dylib)
+                  install_name_tool -change "$dep" @loader_path/libMoltenVK.dylib "$f"
+                  ;;
+              esac
+            done
+          done
+
+          # -y keeps the dylib symlinks instead of adding three full copies of each library
+          zip -r -y llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-metal-vulkan.zip ./build/bin/*
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-bin-macos-x64-metal-vulkan
+          path: llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-metal-vulkan.zip
+          retention-days: 30
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ env.LLAMACPP_TAG }}
+          name: ${{ env.LLAMACPP_TAG }}
+          body: https://github.com/ggml-org/llama.cpp/releases/tag/${{ env.LLAMACPP_TAG }} ${{ env.MOLTEN_VK_INFO }}
+          files: llama-${{ env.LLAMACPP_TAG }}-bin-macos-x64-metal-vulkan.zip
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

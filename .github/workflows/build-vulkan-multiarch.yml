@@ -1,12 +1,12 @@
-name: Build multiarch (all CPU variants)
+name: Build llama.cpp with Vulkan on macOS x64 (multiarch)
 
 # Manually triggered only: builds every x86 variant of the CPU backend, and the
 # binary picks the best one at runtime. The artifact therefore runs on any Intel
 # Mac, from the oldest x64 baseline up to Sapphire Rapids / Zen 4.
 #
-# Differences from build.yml:
-#   build.yml  daily automatic build, GGML_NATIVE=ON, tuned for the build machine
-#   this file  manual build, GGML_CPU_ALL_VARIANTS=ON, one package for everything
+# Differences from build-vulkan.yml:
+#   build-vulkan.yml  daily automatic build, GGML_NATIVE=ON, tuned for the build machine
+#   this file         manual build, GGML_CPU_ALL_VARIANTS=ON, one package for everything
 #
 # Note: the "Get latest tag / BoringSSL guard / packaging" steps are duplicated on
 # purpose, so a big multi-variant build cannot affect the daily one. Keep the two
@@ -14,6 +14,7 @@ name: Build multiarch (all CPU variants)
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 env:
   # Used only if fetching the latest llama.cpp release tag fails

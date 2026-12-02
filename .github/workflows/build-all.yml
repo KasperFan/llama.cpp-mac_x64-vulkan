@@ -1,0 +1,112 @@
+name: Build all artifacts on macOS x64
+
+# One button that runs the three build workflows in order:
+#   build-vulkan.yml            -> llama-<tag>-bin-macos-x64-vulkan.zip
+#   build-metal-vulkan.yml      -> llama-<tag>-bin-macos-x64-metal-vulkan.zip
+#   build-vulkan-multiarch.yml  -> llama-<tag>-bin-macos-x64-vulkan-multiarch.zip
+#
+# The jobs are chained with `needs:` so they never write to the same GitHub
+# Release concurrently, and a failing build stops the rest. Each called workflow
+# still keeps its own workflow_dispatch entry point and its own short body.
+#
+# This is the only workflow that writes the full release notes (artifact table
+# and backend-selection notes); the individual workflows keep the one-line body
+# so a manual single build does not have to describe the other artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_multiarch:
+        description: "Also build the multiarch (all CPU variants) artifact"
+        type: boolean
+        default: true
+
+env:
+  # Used only if fetching the latest llama.cpp release tag fails
+  LLAMACPP_TAG: b12005
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vulkan:
+    uses: ./.github/workflows/build-vulkan.yml
+    secrets: inherit
+
+  metal-vulkan:
+    needs: vulkan
+    uses: ./.github/workflows/build-metal-vulkan.yml
+    secrets: inherit
+
+  multiarch:
+    needs: metal-vulkan
+    if: ${{ inputs.build_multiarch }}
+    uses: ./.github/workflows/build-vulkan-multiarch.yml
+    secrets: inherit
+
+  release-notes:
+    needs: [metal-vulkan, multiarch]
+    if: ${{ !cancelled() && needs.metal-vulkan.result == 'success' && (needs.multiarch.result == 'success' || needs.multiarch.result == 'skipped') }}
+    runs-on: [self-hosted, macOS, X64, kas-ci]
+
+    steps:
+      - name: Get latest llama.cpp tag
+        run: |
+          LATEST_TAG=$(gh release -R "ggml-org/llama.cpp" list --limit 1 --json tagName -q ".[0].tagName" || true)
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
+            echo "Failed to fetch latest tag, using $LLAMACPP_TAG"
+            LATEST_TAG="$LLAMACPP_TAG"
+          fi
+          echo "LLAMACPP_TAG=$LATEST_TAG" >> "$GITHUB_ENV"
+          echo "MOLTEN_VK_INFO=$(brew list --versions molten-vk 2>/dev/null || true)" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update release notes
+        run: |
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES" <<'EOF'
+          Upstream release: https://github.com/ggml-org/llama.cpp/releases/tag/__TAG__
+          MoltenVK: __VK__
+
+          ## Artifacts
+
+          | Artifact | Backends | CPU | Built |
+          |---|---|---|---|
+          | `llama-__TAG__-bin-macos-x64-vulkan.zip` | Vulkan | AVX-512 (build machine) | daily |
+          | `llama-__TAG__-bin-macos-x64-vulkan-multiarch.zip` | Vulkan | all x86 variants | manual |
+          | `llama-__TAG__-bin-macos-x64-metal-vulkan.zip` | Metal + Vulkan | AVX-512 (build machine) | manual |
+
+          ## Choosing a backend
+
+          The `metal-vulkan` artifact contains both backends in one binary:
+
+          ```bash
+          ./llama-cli --list-devices                                  # MTL0, Vulkan0, Vulkan1, BLAS
+          ./llama-cli -m model.gguf --device Vulkan0 -p "..." -n 64   # recommended
+          ./llama-cli -m model.gguf --device MTL0 --load-mode none -p "..." -n 64
+          ```
+
+          * **Vulkan** is the default choice on Intel Macs: fastest prompt processing.
+          * **Metal** must be used with `--load-mode none`. With the default `mmap` the
+            weights stay in shared memory and are read over PCIe, which is ~12x slower
+            on AMD dGPUs (macOS x64 Macs all use AMD).
+          * Without `--device`, llama.cpp picks the first device, which is Metal.
+
+          Measured on Mac Pro 2019 (Radeon VII, 16 GB), DeepSeek-R1-7B Q4_K_M,
+          prompt 128 / generation 16: Vulkan 332 / 44 t/s, Metal 58 / 41 t/s
+          (`--load-mode none`), Metal 4.8 / 3.5 t/s (default mmap).
+
+          Details: https://github.com/KasperFan/llama.cpp-mac_x64-vulkan/wiki
+          EOF
+          sed -i '' -e "s|__TAG__|$LLAMACPP_TAG|g" -e "s|__VK__|$MOLTEN_VK_INFO|g" "$NOTES"
+          if [ "${{ inputs.build_multiarch }}" != "true" ]; then
+            sed -i '' '/multiarch\.zip/d' "$NOTES"
+          fi
+          gh release edit "$LLAMACPP_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$NOTES"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
