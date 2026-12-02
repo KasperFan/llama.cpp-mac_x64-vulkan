@@ -101,6 +101,7 @@ jobs:
 
       - name: Configure CMake (Vulkan support)
         run: |
+          # libomp is keg-only; without this flag CMake builds ggml-cpu with OpenMP off.
           cmake -B build \
             -DGGML_METAL=OFF \
             -DGGML_VULKAN=ON \
@@ -108,6 +109,7 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
             -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
             -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
+            -DOpenMP_ROOT="$(brew --prefix libomp)" \
             -DCMAKE_INSTALL_RPATH="@loader_path" \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
             -DGGML_RPC=ON \

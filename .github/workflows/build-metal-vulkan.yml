@@ -12,7 +12,7 @@ name: Build llama.cpp with Metal + Vulkan on macOS x64
 #   - Metal on AMD dGPUs must use --load-mode none: with the default mmap the weights
 #     stay in shared memory and are read over PCIe, which is ~12x slower (measured on
 #     a Mac Pro 2019 / Radeon VII).
-#   - OpenMP is enabled explicitly: AppleClang does not ship it, Homebrew libomp does.
+#   - OpenMP is enabled via -DOpenMP_ROOT (AppleClang does not ship it; libomp is keg-only).
 #
 # Differences from build-vulkan.yml / build-vulkan-multiarch.yml:
 #   build-vulkan.yml            daily build, Vulkan only, GGML_NATIVE=ON
@@ -102,6 +102,7 @@ jobs:
 
       - name: Configure CMake (Metal + Vulkan)
         run: |
+          # libomp is keg-only; without this flag CMake builds ggml-cpu with OpenMP off.
           cmake -B build \
             -DGGML_METAL=ON \
             -DGGML_VULKAN=ON \
@@ -109,6 +110,7 @@ jobs:
             -DFETCHCONTENT_SOURCE_DIR_BORINGSSL=/Users/kasperfan/boringssl \
             -DVulkan_LIBRARY=$(brew --prefix molten-vk)/lib/libMoltenVK.dylib \
             -DVulkan_INCLUDE_DIR=$(brew --prefix molten-vk)/include \
+            -DOpenMP_ROOT="$(brew --prefix libomp)" \
             -DCMAKE_INSTALL_RPATH="@loader_path" \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
             -DGGML_RPC=ON \
